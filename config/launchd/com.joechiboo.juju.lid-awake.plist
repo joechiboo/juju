@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  lid-awake：插電時闔蓋不睡。要改 pmset 所以是 LaunchDaemon（root），不是 LaunchAgent。
+  安裝：sudo sh skills/lid-awake/install.sh（會把腳本複製到 root 才能寫的位置再載入）
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.joechiboo.juju.lid-awake</string>
+
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/sh</string>
+    <string>/usr/local/libexec/juju-lid-awake.sh</string>
+  </array>
+
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+
+  <key>StandardOutPath</key>
+  <string>/var/log/juju-lid-awake.log</string>
+  <key>StandardErrorPath</key>
+  <string>/var/log/juju-lid-awake.log</string>
+</dict>
+</plist>
