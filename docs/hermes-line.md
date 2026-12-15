@@ -238,6 +238,9 @@ Push 訊息是計量的（免費方案每月 200 則），reply 不計。
 | 群裡不回 | `LINE_ALLOWED_GROUPS` 沒有該 `C` ID，去 log 找 rejecting |
 | 傳圖失敗「LINE_PUBLIC_URL must be set」 | LINE 只收 HTTPS 網址不收檔案，設 `LINE_PUBLIC_URL` |
 | 「already in use by another profile」 | 另一個 Hermes profile 用同一組 token，停掉它或另開 channel |
+| 小鳥不回、但 `hermes gateway status` 正常 | 斷的多半是 tunnel 不是 gateway。**先看 `logs/line-tunnel.log` 最後幾行非 cloudflared 的訊息**，最後一行是「上線」才算通；是「tunnel 沒起來」就是還在重試 |
+| log 出現 `lookup api.trycloudflare.com: no such host` | Mac 睡著或剛醒、網路還沒接回。`pmset -g log \| grep -E ' (Sleep\|Wake) '` 對時間；醒著之後腳本會自己重試 |
+| log 出現 `quick tunnel provisioning failed with status 429` | 被 trycloudflare 限流。**等就好，不要 kickstart**（重啟只會多打一次、退避歸零重來）。2026-12-15 實測退避 10→20→40→80 秒，醒來後約 6 分鐘接上 |
 
 ## 7. 限制
 
