@@ -8,6 +8,9 @@ Hermes v0.22.5 的 LINE adapter 會回應允許群組裡的每一則訊息，沒
 - 訊息開頭是「小鳥」「啾啾」「小鳥啾啾」（新版 LINE PC 不能 @ 官方帳號）
 - 整句是 /approve、/approve session、/approve always、/deny
 
+群組圖片先靜默保留最近一張的記憶體索引 10 分鐘；同一群組同一位授權者
+叫小鳥並要求看圖時才附上圖片。實際圖片由 LINE adapter 的快取管理。
+
 判斷依據是 LINE webhook 原始事件的 message.mention.mentionees[].isSelf，
 adapter 會把原始事件放在 event.raw_message。
 """
@@ -18,6 +21,7 @@ import logging
 import os
 import pathlib
 import re
+import time
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +32,54 @@ KEYWORD_RE = re.compile(r"^[@＠]?(小鳥啾啾|小鳥|啾啾)[\s,，:：、!！
 
 # 核准指令：/approve、/approve session、/approve always、/deny
 APPROVAL_RE = re.compile(r"^/(approve|deny)(\s+(session|always))?\s*$", re.IGNORECASE)
+
+# Retain only an in-memory reference; the adapter manages its own media cache.
+IMAGE_TTL_SECONDS = 600
+IMAGE_MAX_ENTRIES = 100
+_pending_images = {}
+IMAGE_REQUEST_RE = re.compile(r"(?:圖|照片|相片|圖片|影像|image|photo)", re.IGNORECASE)
+IMAGE_ACTION_RE = re.compile(r"(?:看|讀|辨識|分析|描述|解讀|認|是什麼|內容|查看|inspect|read|analy[sz]e)", re.IGNORECASE)
+
+
+def _image_key(event, source, gateway):
+    raw = getattr(event, "raw_message", None)
+    raw_source = raw.get("source", {}) if isinstance(raw, dict) else {}
+    user_id = raw_source.get("userId")
+    chat_id = getattr(source, "chat_id", None)
+    if not user_id or user_id != getattr(source, "user_id", None) or not chat_id:
+        return None
+    if not gateway or not gateway._is_user_authorized_for_source(source):
+        return None
+    return (chat_id, user_id)
+
+
+def _cache_image(event, source, gateway):
+    now = time.monotonic()
+    for key, value in list(_pending_images.items()):
+        if now - value[0] > IMAGE_TTL_SECONDS:
+            _pending_images.pop(key, None)
+    key = _image_key(event, source, gateway)
+    if not key:
+        return
+    _pending_images.pop(key, None)
+    paths = getattr(event, "media_urls", None) or []
+    types = getattr(event, "media_types", None) or []
+    if paths and types and types[0].startswith("image/") and pathlib.Path(paths[0]).is_file():
+        if len(_pending_images) >= IMAGE_MAX_ENTRIES:
+            _pending_images.pop(next(iter(_pending_images)))
+        _pending_images[key] = (now, paths[0], types[0])
+
+
+def _attach_requested_image(event, source, gateway, text):
+    if not IMAGE_REQUEST_RE.search(text) or not IMAGE_ACTION_RE.search(text):
+        return
+    key = _image_key(event, source, gateway)
+    if not key:
+        return
+    cached = _pending_images.pop(key, None)
+    if cached and time.monotonic() - cached[0] <= IMAGE_TTL_SECONDS and pathlib.Path(cached[1]).is_file():
+        event.media_urls = [cached[1]]
+        event.media_types = [cached[2]]
 
 
 def _platform_name(source):
@@ -85,6 +137,13 @@ def gate(event, **kwargs):
     _log_group_message(event, source)
 
     raw = getattr(event, "raw_message", None)
+    message = raw.get("message", {}) if isinstance(raw, dict) else {}
+    if message.get("type") == "image":
+        try:
+            _cache_image(event, source, kwargs.get("gateway"))
+        except Exception:
+            logger.exception("line-mention-gate: image cache failed")
+        return {"action": "skip", "reason": "line-group-image-awaiting-request"}
     mentions = _self_mentions(raw if isinstance(raw, dict) else None)
     if not mentions:
         text = (getattr(event, "text", "") or "").strip()
@@ -96,11 +155,13 @@ def gate(event, **kwargs):
         m = KEYWORD_RE.match(text)
         if m:
             rest = text[m.end():].strip()
+            _attach_requested_image(event, source, kwargs.get("gateway"), rest)
             logger.info("line-mention-gate: keyword trigger in %s, passing through", source.chat_type)
             return {"action": "rewrite", "text": rest or "（叫了小鳥，但沒有說話）"}
         return {"action": "skip", "reason": "line-group-not-mentioned"}
 
     text = _strip_mention(getattr(event, "text", "") or "", mentions[0])
+    _attach_requested_image(event, source, kwargs.get("gateway"), text)
     logger.info("line-mention-gate: mentioned in %s, passing through", source.chat_type)
     return {"action": "rewrite", "text": text or "（被 @ 了，但沒有說話）"}
 
